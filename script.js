@@ -193,6 +193,7 @@ function wireCommunity(articleId){communityArticleSlug=articleId;const mount=doc
   document.getElementById('communityNo').addEventListener('click',()=>communityVote('fuck_no'));
   document.getElementById('communityCommentForm').addEventListener('submit',communityPostComment);
   document.getElementById('communityCommentBody').addEventListener('input',e=>document.getElementById('communityCharCount').textContent=e.target.value.length+' / 1200');
+  const reactions=document.getElementById('communityYeah').parentElement;const root=document.getElementById('article');const share=root.querySelector('.article-share');const section=document.getElementById('tribune-community');root.insertBefore(reactions,share||section);reactions.style.margin='18px 0';
   communityLoad();
 }
 
