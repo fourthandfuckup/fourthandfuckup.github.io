@@ -1,3 +1,4 @@
+import {validatePuzzle,preparePlayer} from './crossword-compat.js?v=3';
 import {createClient} from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 const db=createClient('https://nlckcelwfcoszbvqyeyr.supabase.co','sb_publishable_CrRNQGAZoc6TtT3wFe3sUg_hoYuupy8');
 const $=id=>document.getElementById(id);let user=null,current=null,articles=[],editions=[],comics=[],puzzles=[];
@@ -5,12 +6,12 @@ function roman(n){let s='';for(const [v,t] of [[1000,'M'],[900,'CM'],[500,'D'],[
 function proof(){let d=$('date').value;let date=d?new Date(d+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'}).toUpperCase():'CHOOSE PUBLICATION DATE';$('masthead-proof').textContent='VOL. '+roman(Number($('volume').value)||1)+' · NO. '+String(Number($('issue').value)||1).padStart(3,'0')+' — '+date;}
 function msg(t){$('status').textContent=t;}
 function setSaveFeedback(t){const el=$('edition-save-feedback');if(el)el.textContent=t;}
-async function articlesLoad(){let {data,error}=await db.from('tribune_prod_article_drafts').select('id,headline').order('updated_at',{ascending:false});if(error){msg('Could not load articles: '+error.message);return;}articles=data||[];for(let key of ['main','secondary','left','right']){let select=$(key),previous=select.value;select.replaceChildren(new Option('— None —',''));for(let a of articles)select.add(new Option(a.headline||'Untitled article',a.id));select.value=articles.some(a=>a.id===previous)?previous:'';}}
+async function articlesLoad(){let {data,error}=await db.from('tribune_prod_article_drafts').select('id,headline').order('updated_at',{ascending:false});if(error){msg('Could not load articles: '+error.message);return;}articles=data||[];for(let key of ['main','secondary','left','right']){let select=$(key);if(!select)continue;let previous=select.value;select.replaceChildren(new Option('— None —',''));for(let a of articles)select.add(new Option(a.headline||'Untitled article',a.id));select.value=articles.some(a=>a.id===previous)?previous:'';}}
 function secondaryKey(id){return 'tribune-secondary-headline:'+id;}
 function savedSecondary(id){try{return localStorage.getItem(secondaryKey(id))||'';}catch{return '';}}
 function storeSecondary(id,value){try{if(value)localStorage.setItem(secondaryKey(id),value);else localStorage.removeItem(secondaryKey(id));}catch(e){msg('Could not save secondary headline in this browser: '+e.message);}}
-function clear(){current=null;queueMicrotask(renderPublishedComicChoices);document.dispatchEvent(new CustomEvent('tribune:edition-layout-switch',{detail:{id:null}}));$('title').value='New Edition';$('volume').value=1;$('issue').value=2;$('date').value='';$('comics').value='';$('crossword').value='';for(let k of ['main','secondary','left','right'])$(k).value='';document.querySelectorAll('.comic-check').forEach(c=>c.checked=false);$('puzzle-select').value='';proof();msg('New unsaved edition.');}
-async function openEdition(e){current=e.id;queueMicrotask(renderPublishedComicChoices);document.dispatchEvent(new CustomEvent('tribune:edition-layout-switch',{detail:{id:e.id}}));$('title').value=e.title;$('volume').value=e.volume_number;$('issue').value=e.issue_number;$('date').value=e.edition_date;$('main').value=e.main_article_id||'';$('secondary').value=savedSecondary(e.id);$('left').value=e.bulletin_left_id||'';$('right').value=e.bulletin_right_id||'';$('comics').value=e.comics_notes||'';$('crossword').value=e.crossword_notes||'';$('puzzle-select').value=e.crossword_draft_id||'';await loadEditionComics(e.id);proof();msg('Opened saved edition.');scrollTo({top:0,behavior:'smooth'});}
+function clear(){current=null;queueMicrotask(renderPublishedComicChoices);document.dispatchEvent(new CustomEvent('tribune:edition-layout-switch',{detail:{id:null}}));$('title').value='New Edition';$('volume').value=1;$('issue').value=2;$('date').value='';$('comics').value='';$('crossword').value='';for(let k of ['main','secondary','left','right'])if($(k))$(k).value='';document.querySelectorAll('.comic-check').forEach(c=>c.checked=false);$('puzzle-select').value='';proof();msg('New unsaved edition.');}
+async function openEdition(e){current=e.id;queueMicrotask(renderPublishedComicChoices);document.dispatchEvent(new CustomEvent('tribune:edition-layout-switch',{detail:{id:e.id}}));$('title').value=e.title;$('volume').value=e.volume_number;$('issue').value=e.issue_number;$('date').value=e.edition_date;$('main').value=e.main_article_id||'';if($('secondary'))$('secondary').value=savedSecondary(e.id);$('left').value=e.bulletin_left_id||'';$('right').value=e.bulletin_right_id||'';$('comics').value=e.comics_notes||'';$('crossword').value=e.crossword_notes||'';$('puzzle-select').value=e.crossword_draft_id||'';await loadEditionComics(e.id);proof();msg('Opened saved edition.');scrollTo({top:0,behavior:'smooth'});}
 async function rehearseEdition(e){
  if(!user)return msg('Sign in to run a private edition rehearsal.');
  if(!confirm('STEP 1 OF 2 — Open a browser-only test publication for '+e.title+'? No public database or live website changes will be made.'))return;
@@ -27,7 +28,7 @@ async function rehearseEdition(e){
  }catch(error){msg('Could not open rehearsal: '+(error.message||error));}
 }
 async function editionsLoad(){let {data,error}=await db.from('tribune_prod_editions').select('*').order('updated_at',{ascending:false});if(error){msg('Could not load editions: '+error.message);return;}editions=data||[];let root=$('saved');root.replaceChildren();if(!editions.length){root.textContent='No saved editions yet.';return;}for(let e of editions){let wrap=document.createElement('div');wrap.className='saved';let title=document.createElement('strong');title.textContent='VOL. '+roman(e.volume_number)+' · NO. '+String(e.issue_number).padStart(3,'0')+' — '+e.title;let info=document.createElement('p');info.textContent=e.edition_date+' · PRIVATE DRAFT';let open=document.createElement('button');open.textContent='OPEN';open.onclick=()=>openEdition(e);let previewButton=document.createElement('button');previewButton.textContent='PREVIEW';previewButton.onclick=()=>previewEdition(e);let rehearse=document.createElement('button');rehearse.textContent='TEST PUBLICATION (THIS BROWSER ONLY)';rehearse.onclick=()=>rehearseEdition(e);let publish=document.createElement('button');publish.textContent='PUBLISH EDITION TO LIVE NEWSPAPER';publish.onclick=()=>publishPreview(e);let del=document.createElement('button');del.textContent='DELETE';del.onclick=async()=>{if(!confirm('Delete this private edition draft?'))return;let {error}=await db.from('tribune_prod_editions').delete().eq('id',e.id).eq('editor_id',user.id);if(error)return msg(error.message);if(current===e.id)clear();storeSecondary(e.id,'');await editionsLoad();msg('Edition deleted.');};wrap.append(title,info,open,previewButton,rehearse,publish,del);root.append(wrap);}}
-async function save(){setSaveFeedback('Saving…');if(!user)return msg('Sign in first.');if(!$('date').value)return msg('Choose a publication date.');let ids=['main','secondary','left','right'].map(k=>$(k).value).filter(Boolean);if(new Set(ids).size!==ids.length)return msg('Choose a different article for each front-page position.');let v=Number($('volume').value),n=Number($('issue').value);if(!Number.isInteger(v)||v<1||v>999||!Number.isInteger(n)||n<1||n>9999)return msg('Enter a valid volume and issue number.');let row={editor_id:user.id,title:$('title').value.trim(),edition_date:$('date').value,volume_number:v,issue_number:n,main_article_id:$('main').value||null,bulletin_left_id:$('left').value||null,bulletin_right_id:$('right').value||null,comics_notes:$('comics').value,crossword_notes:$('crossword').value,crossword_draft_id:$('puzzle-select').value||null,updated_at:new Date().toISOString()};$('save').disabled=true;let result=current?await db.from('tribune_prod_editions').update(row).eq('id',current).eq('editor_id',user.id).select().single():await db.from('tribune_prod_editions').insert(row).select().single();$('save').disabled=false;if(result.error){setSaveFeedback('Save failed — '+result.error.message);return msg('Save failed: '+result.error.message);}current=result.data.id;storeSecondary(current,$('secondary').value);document.dispatchEvent(new CustomEvent('tribune:edition-layout-save',{detail:{id:current}}));const assignmentError=await saveEditionComics(current);await editionsLoad();setSaveFeedback(assignmentError?'Saved with comic assignment error: '+assignmentError:'Saved! Private edition draft updated.');msg(assignmentError?'Edition saved, but comic assignment failed: '+assignmentError:'Edition and selected comics saved privately. Nothing has been published.');}
+async function save(){setSaveFeedback('Saving…');if(!user)return msg('Sign in first.');if(!$('date').value)return msg('Choose a publication date.');let ids=['main','secondary','left','right'].map(k=>$(k)?.value).filter(Boolean);if(new Set(ids).size!==ids.length)return msg('Choose a different article for each front-page position.');let v=Number($('volume').value),n=Number($('issue').value);if(!Number.isInteger(v)||v<1||v>999||!Number.isInteger(n)||n<1||n>9999)return msg('Enter a valid volume and issue number.');let row={editor_id:user.id,title:$('title').value.trim(),edition_date:$('date').value,volume_number:v,issue_number:n,main_article_id:$('main').value||null,bulletin_left_id:$('left').value||null,bulletin_right_id:$('right').value||null,comics_notes:$('comics').value,crossword_notes:$('crossword').value,crossword_draft_id:$('puzzle-select').value||null,updated_at:new Date().toISOString()};$('save').disabled=true;let result=current?await db.from('tribune_prod_editions').update(row).eq('id',current).eq('editor_id',user.id).select().single():await db.from('tribune_prod_editions').insert(row).select().single();$('save').disabled=false;if(result.error){setSaveFeedback('Save failed — '+result.error.message);return msg('Save failed: '+result.error.message);}current=result.data.id;if($('secondary'))storeSecondary(current,$('secondary').value);document.dispatchEvent(new CustomEvent('tribune:edition-layout-save',{detail:{id:current}}));const assignmentError=await saveEditionComics(current);await editionsLoad();setSaveFeedback(assignmentError?'Saved with comic assignment error: '+assignmentError:'Saved! Private edition draft updated.');msg(assignmentError?'Edition saved, but comic assignment failed: '+assignmentError:'Edition and selected comics saved privately. Nothing has been published.');}
 // Private, portable edition package. This action never publishes or changes Supabase.
 async function exportReleasePackage(){
  const button=$('export-release-package');
@@ -61,10 +62,10 @@ async function exportReleasePackage(){
  }catch(e){msg('Export failed: '+(e?.message||e));}finally{button.disabled=false;}
 }
 $('export-release-package').addEventListener('click',exportReleasePackage);
-async function auth(){const {data:{user:u},error}=await db.auth.getUser();user=error?null:u;if(user){let {data:editor,error:ee}=await db.from('tribune_editors').select('user_id').eq('user_id',user.id).maybeSingle();if(ee||!editor){await db.auth.signOut();user=null;}}$('workspace').hidden=!user;$('auth-form').hidden=!!user;$('signout').hidden=!user;$('auth-message').textContent=user?'Signed in as '+user.email:'Sign in with your authorised Tribune email.';if(user){await articlesLoad();await editionsLoad();await loadComics();await loadPuzzles();}}
+async function auth(){const {data:{user:u},error}=await db.auth.getUser();user=error?null:u;if(user){let {data:editor,error:ee}=await db.from('tribune_editors').select('user_id').eq('user_id',user.id).maybeSingle();if(ee||!editor){await db.auth.signOut();user=null;}}$('workspace').hidden=!user;$('auth-form').hidden=!!user;$('signout').hidden=!user;$('auth-message').textContent=user?'Signed in as '+user.email:'Sign in with your authorised Tribune email.';if(user){await Promise.allSettled([articlesLoad(),editionsLoad(),loadComics(),loadPuzzles()]).then(results=>results.forEach((r,i)=>{if(r.status==='rejected'){console.error('Edition library load failed',i,r.reason);if(i===3)$('puzzle-status').textContent='Could not load puzzles: '+r.reason.message;}}));}}
 $('signin').onclick=async()=>{let email=$('email').value.trim();if(!email)return;$('auth-message').textContent='Sending link…';let {error}=await db.auth.signInWithOtp({email,options:{shouldCreateUser:false,emailRedirectTo:location.origin+location.pathname}});$('auth-message').textContent=error?'Sign-in failed: '+error.message:'Check your email for the secure sign-in link.';};
 $('signout').onclick=async()=>{await db.auth.signOut();user=null;await auth();};
-$('save').onclick=save;$('new').onclick=clear;$('refresh-articles').onclick=articlesLoad;for(let id of ['volume','issue','date'])$(id).addEventListener('input',proof);proof();auth();
+$('save').onclick=save;$('new').onclick=clear;$('refresh-articles').onclick=articlesLoad;for(let id of ['volume','issue','date'])$(id).addEventListener('input',proof);proof();
 const comicBucket='tribune-comic-drafts';
 let publishedComicLibrary=[];
 const reuseKey=id=>'tribune-production-reused-comics:'+id;
@@ -144,21 +145,12 @@ $('upload-comic').onclick=async()=>{
  $('comic-title').value='';$('comic-file').value='';await loadComics();const newCheckbox=[...document.querySelectorAll('.comic-check')].find(c=>c.value===inserted.id);if(newCheckbox)newCheckbox.checked=true;document.dispatchEvent(new Event('tribune:comic-selection-updated'));button.disabled=false;$('comic-status').textContent='Comic uploaded and selected. You can upload more strips; all checked comics will be saved to this edition.';
 };
 
-function validatePuzzle(p){
- if(!p||!Array.isArray(p.grid)||p.grid.length<3||p.grid.length>25||!Array.isArray(p.clues))throw new Error('Expected grid and clues arrays.');
- const n=p.grid.length;if(p.grid.some(row=>typeof row!=='string'||row.length!==n||!/^[A-Z#]+$/.test(row)))throw new Error('Grid must be square (3–25), using uppercase letters and # for blocks.');
- if(!p.clues.length)throw new Error('Add at least one clue.');
- for(const q of p.clues){
-  if(!Number.isInteger(q.n)||!Number.isInteger(q.r)||!Number.isInteger(q.c)||!['A','D'].includes(q.d)||typeof q.clue!=='string'||!q.clue.trim()||typeof q.answer!=='string'||!/^[A-Z]+$/.test(q.answer))throw new Error('Each clue needs n, r, c, d, clue and uppercase answer.');
-  for(let i=0;i<q.answer.length;i++){const r=q.r+(q.d==='D'?i:0),c=q.c+(q.d==='A'?i:0);if(r<0||c<0||r>=n||c>=n||p.grid[r][c]!==q.answer[i])throw new Error('Clue '+q.n+' does not match the answer grid.');}
- }
- return p;
-}
 async function loadPuzzles(){
  const {data,error}=await db.from('tribune_prod_crossword_drafts').select('id,title,puzzle').order('created_at',{ascending:false});
  if(error){$('puzzle-status').textContent='Could not load puzzles: '+error.message;return;}
  puzzles=data||[];const select=$('puzzle-select'),old=select.value;select.replaceChildren(new Option('— None —',''));for(const p of puzzles)select.add(new Option(p.title,p.id));select.value=puzzles.some(p=>p.id===old)?old:'';
  if(current){const e=editions.find(e=>e.id===current);if(e)select.value=e.crossword_draft_id||'';}
+ $('puzzle-status').textContent=puzzles.length+' saved crossword(s) available.';
 }
 async function addPuzzle(title,puzzle){
  const {error}=await db.from('tribune_prod_crossword_drafts').insert({editor_id:user.id,title,puzzle:validatePuzzle(puzzle)});
@@ -179,11 +171,8 @@ $('upload-crossword').onclick=async()=>{
 $('preview-crossword').onclick=async()=>{
  const p=puzzles.find(p=>p.id===$('puzzle-select').value);if(!p){$('puzzle-status').textContent='Select a crossword first.';return;}
  try{
- const response=await fetch('crossword-1.html.html',{cache:'no-store'});if(!response.ok)throw new Error('Could not load crossword player.');
- let html=await response.text();const start=html.indexOf('const DATA='),end=html.indexOf(';',start);
- if(start<0||end<0)throw new Error('Crossword player format changed.');
- html=html.slice(0,start)+'const DATA='+JSON.stringify(p.puzzle)+html.slice(end);
- html=html.replaceAll('Fourth & Long',p.title.replaceAll('&','&amp;').replaceAll('<','&lt;')).replaceAll('Crossword No. 1','Crossword Preview');
+ const response=await fetch('crossword-1.html.html?v=repair-3',{cache:'no-store'});if(!response.ok)throw new Error('Could not load crossword player.');
+ let html=preparePlayer(await response.text(),p.puzzle,p.title,'private-'+p.id);
  const blob=new Blob([html],{type:'text/html'}),url=URL.createObjectURL(blob);window.open(url,'_blank');
  setTimeout(()=>URL.revokeObjectURL(url),120000);
  }catch(e){$('puzzle-status').textContent=e.message;}
@@ -247,11 +236,8 @@ async function previewEdition(edition){
  if(selectedPuzzle){
   const title=document.createElement('p');title.textContent='Selected puzzle: '+selectedPuzzle.title;crosswordProof.append(title);
   try{
-   const response=await fetch('crossword-1.html.html',{cache:'no-store'});if(!response.ok)throw Error('Crossword player unavailable');
-   let html=await response.text(),start=html.indexOf('const DATA='),end=html.indexOf(';',start);
-   if(start<0||end<0)throw Error('Crossword player format changed');
-   html=html.slice(0,start)+'const DATA='+JSON.stringify(selectedPuzzle.puzzle)+html.slice(end);
-   html=html.replaceAll('Fourth & Long',selectedPuzzle.title.replaceAll('&','&amp;').replaceAll('<','&lt;')).replaceAll('Crossword No. 1','Crossword Preview');
+   const response=await fetch('crossword-1.html.html?v=repair-3',{cache:'no-store'});if(!response.ok)throw Error('Crossword player unavailable');
+   let html=preparePlayer(await response.text(),selectedPuzzle.puzzle,selectedPuzzle.title,'private-'+selectedPuzzle.id);
    const frame=document.createElement('iframe');frame.title='Private crossword proof: '+selectedPuzzle.title;frame.style.cssText='width:100%;height:750px;border:2px solid #473b2c;background:#f5ecd5';frame.srcdoc=html;crosswordProof.append(frame);
   }catch(error){const warning=document.createElement('p');warning.textContent='Could not show crossword: '+error.message;crosswordProof.append(warning);}
  }else{const empty=document.createElement('p');empty.textContent='No crossword assigned to this saved draft.';crosswordProof.append(empty);}
@@ -292,7 +278,7 @@ async function publishPreview(e){
  const comicIds=(comicLinks||[]).map(x=>x.comic_id);let publishedComics=[...publishedComicLibrary.filter(c=>readReusedComics(e.id).includes(c.id)).map(c=>({id:c.id,series:c.series,title:c.title,image_url:c.image_url}))];
  if(comicIds.length){const {data:comicRows,error:comicError}=await db.from('tribune_prod_comic_drafts').select('id,series,title,image_path').in('id',comicIds);if(comicError)return msg('Publishing stopped: '+comicError.message);if((comicRows||[]).length!==comicIds.length)return msg('Publishing stopped: a selected comic could not be found.');for(const c of comicRows){const {data:file,error:downloadError}=await db.storage.from('tribune-comic-drafts').download(c.image_path);if(downloadError||!file)return msg('Publishing stopped: comic image unavailable: '+c.title+'. '+(downloadError?.message||''));const ext=(c.image_path.split('.').pop()||'png').toLowerCase();const safeExt=['png','jpg','jpeg','webp'].includes(ext)?ext:'png';const path='comics/'+c.id+'.'+safeExt;const {error:uploadError}=await db.storage.from('tribune-published-images').upload(path,file,{upsert:true,contentType:file.type||'image/png'});if(uploadError)return msg('Publishing stopped: comic image upload failed: '+uploadError.message);publishedComics.push({id:c.id,series:c.series,title:c.title,image_url:db.storage.from('tribune-published-images').getPublicUrl(path).data.publicUrl+'?v='+Date.now()});}}
  let publishedCrossword=null;
- if(e.crossword_draft_id){const {data:p,error:puzzleError}=await db.from('tribune_prod_crossword_drafts').select('id,title,puzzle').eq('id',e.crossword_draft_id).single();if(puzzleError||!p)return msg('Publishing stopped: selected crossword could not be loaded. '+(puzzleError?.message||''));publishedCrossword={id:p.id,title:p.title,puzzle:p.puzzle};}
+ if(e.crossword_draft_id){const {data:p,error:puzzleError}=await db.from('tribune_prod_crossword_drafts').select('id,title,puzzle').eq('id',e.crossword_draft_id).single();if(puzzleError||!p)return msg('Publishing stopped: selected crossword could not be loaded. '+(puzzleError?.message||''));try{publishedCrossword={id:p.id,title:p.title,puzzle:validatePuzzle(p.puzzle)};}catch(e){return msg('Publishing stopped: '+e.message);}}
  const order=(()=>{try{return JSON.parse(localStorage.getItem('tribune-production-comic-order')||'[]')}catch{return []}})();if(Array.isArray(order)&&order.length)publishedComics.sort((a,b)=>{const ia=order.indexOf(a.id),ib=order.indexOf(b.id);return (ia<0?9999:ia)-(ib<0?9999:ib)});
  const byId=new Map((data||[]).map(a=>[a.id,a]));
  const layoutKeys=['tribune-production-department-headlines','tribune-production-department-draft-ids','tribune-production-department-supporting'];
@@ -348,3 +334,5 @@ document.addEventListener('tribune:private-department-proof',async event=>{
  if(!data?.length)root.append(document.createTextNode('No matching private drafts found.'));
  root.scrollIntoView({behavior:'smooth',block:'start'});
 });
+
+ auth().catch(e=>console.error('Edition Manager initialization failed',e));
