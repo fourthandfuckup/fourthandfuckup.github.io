@@ -1,5 +1,5 @@
 # Newsroom Briefs — staged release
-Status: local PostgreSQL 17 and Chromium acceptance tests passed; not deployed. No production data changes or test publications.
+Status: local PostgreSQL 17 and Chromium acceptance tests passed; Newsroom Briefs not deployed. Standalone production edition foreign-key repair applied and validated on 2026-12-16. No production content rows changed or test publications.
 
 ## Architecture
 - The homepage uses the same three rows and one DOM section on desktop/mobile; it fetches published briefs independently of investigation and edition loading.
@@ -18,7 +18,7 @@ Status: local PostgreSQL 17 and Chromium acceptance tests passed; not deployed. 
 - No test database/fixture publication was made in production; the requested paid Supabase branch was declined. Live integration with actual Supabase auth, storage, API grants and deployment remains to be verified.
 
 ## Release order
-1. Separately approve and apply the existing archive FK repair before the first production edition publication. Recheck live metadata immediately beforehand. The repair is not dependent on Newsroom Briefs and modifies no records.
+1. COMPLETE (2026-12-16): independently applied the approved archive FK repair, and verified the validated constraint references tribune_prod_editions. No existing archive/draft rows were modified. Newsroom Briefs migration remains unapplied.
 2. Approve the additive briefs migration and code release separately. Apply schema, verify RLS/grants and empty table; merge the reviewed PR and verify deployed assets/cache versions. No fixture publication on production.
 3. Verify the production editor can create a private brief and view a genuine editorial proof, only publish intended approved content. Keep existing crossword, comic and article workflow intact.
 
