@@ -1,0 +1,65 @@
+/* Local browser tests only; all non-local requests are intercepted. No Supabase writes. */
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const base='http://127.0.0.1:8877';
+const row=(id,day,status='published',link=false)=>({id:String(id),headline:'Fixture brief '+id,body:'The short story.\nA second paragraph.',author:'Frank “The Hammer” Haggerty',status,published_at:day&&'2026-12-'+day+'T16:00:00Z',related_title:link?'The Seventy-Four Dollar Man':null,related_href:link?'article.html?id=seventy-four-dollar-man':null,updated_at:'2026-12-16T12:00:00Z',editor_id:'editor'});
+const fixtures=[row(1,'10'),row(2,'11'),row(3,'12'),row(4,'13','published',true),row(5,'14','draft'),row(6,'15','archived')];
+const standalone=[{id:'live-one',headline:'First published investigation',summary:'Summary',author:'Frank',placement:'main',published_at:'2026-12-12T12:00:00Z'},{id:'live-two',headline:'Second published investigation',summary:'Summary',author:'Frank',placement:'main',published_at:'2026-12-10T12:00:00Z'},{id:'latest',headline:'Latest investigations fixture',summary:'Summary',author:'Frank',placement:'none',published_at:'2026-12-13T12:00:00Z'}];
+const edition={id:'issue-one',title:'Fixture edition',edition_date:'2026-12-12',volume_number:1,issue_number:2,published_at:'2026-12-12T20:00:00Z',content:{main:{id:'main-one',headline:'Published edition lead',story:'Complete original story.',author:'Frank'},secondary:{id:'secondary-one',headline:'Secondary headline',story:'Complete secondary story.',author:'Frank'},newsroom_briefs:[{...fixtures[3],status:'published'}]}};
+(async()=>{
+ const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),headless:true,args:['--no-sandbox']});
+ const page=await browser.newPage({viewport:{width:1300,height:900}});
+ let briefResponse=fixtures, editionsResponse=[];
+ await page.route('**/*',async route=>{
+  const url=route.request().url();if(url.startsWith(base))return route.continue();
+  if(url.includes('/rest/v1/tribune_live_standalone_articles'))return route.fulfill({json:standalone});
+  if(url.includes('/rest/v1/tribune_live_published_editions'))return route.fulfill({json:editionsResponse});
+  if(url.includes('/rest/v1/tribune_newsroom_briefs'))return route.fulfill({json:briefResponse});
+  return route.abort();
+ });
+ await page.goto(base+'/index.html');await page.locator('.newsroom-briefs').waitFor();
+ assert.deepEqual(await page.locator('.newsroom-brief h3').allTextContents(),['Fixture brief 4','Fixture brief 3','Fixture brief 2']);
+ assert.equal(await page.locator('.front-lower-tip + .newsroom-briefs').count(),1);
+ assert.equal(await page.locator('.front-secondary-headline').count(),2);
+ assert.equal(await page.getByText(/SECONDARY FRONT-PAGE HEADLINE|THIRD FRONT-PAGE HEADLINE/).count(),0);
+ assert.equal(await page.locator('.brief-related').count(),1);
+ assert.equal(await page.locator('.brief-related a').getAttribute('href'),'article.html?id=seventy-four-dollar-man');
+ assert.equal(await page.getByText(/An independent fantasy football newspaper/).count(),1);
+ await page.setViewportSize({width:390,height:844});
+ await page.waitForFunction(()=>document.querySelector('.newsroom-briefs')?.nextElementSibling?.querySelector('h2')?.textContent==='THE BENCHWARMER BULLETIN');
+ assert.equal(await page.locator('.newsroom-briefs').count(),1);
+ assert.equal(await page.locator('.newsroom-briefs').evaluate(n=>n.previousElementSibling.querySelector('h2').textContent),'LATEST INVESTIGATIONS');
+ assert.equal(await page.locator('.newsroom-briefs').evaluate(n=>n.scrollWidth<=n.clientWidth),true);
+ await page.locator('.newsroom-briefs').screenshot({path:'/tmp/brief-mobile.png'});
+ await page.setViewportSize({width:1300,height:900});await page.waitForSelector('.front-lower-tip + .newsroom-briefs');await page.locator('.newsroom-briefs').screenshot({path:'/tmp/brief-desktop.png'});
+ briefResponse=[fixtures[4],fixtures[5]];await page.reload();await page.waitForSelector('.front-layout');await page.waitForTimeout(200);assert.equal(await page.locator('.newsroom-briefs').count(),0);
+ briefResponse=fixtures;editionsResponse=[edition];await page.reload();await page.waitForSelector('.front-lower-tip + .newsroom-briefs');assert.equal(await page.locator('.front-secondary-headline').count(),1);assert.equal(await page.locator('.newsroom-brief h3').count(),3);
+ editionsResponse=[];await page.goto(base+'/index.html?editor-proof=1');await page.evaluate(()=>sessionStorage.setItem('tribune_editor_front_proof',JSON.stringify({date:'2026-12-17',volume:1,issue:3,main:{headline:'Private proof'},newsroom_briefs:[{headline:'Private selected brief',body:'Draft copy',status:'draft'}]})));await page.reload();await page.getByText('Private selected brief',{exact:true}).waitFor();assert.equal(await page.getByText('Unpublished preview',{exact:true}).count(),1);
+ // Exercise the actual shared editor UI using a local in-memory Supabase-shaped adapter.
+ const result=await page.evaluate(async({fixtures,standalone,edition})=>{
+  const {mountBriefEditor,getEditionBriefs}=await import('/newsroom-brief-editor.js?v=1');
+  const records=fixtures.map(x=>({...x}));let counter=20;
+  const db={from(table){let operation='select',payload=null,filters=[];let singular=false;const q={select(){return q},eq(k,v){filters.push(x=>x[k]===v);return q},in(k,v){filters.push(x=>v.includes(x[k]));return q},order(){return q},range(){return q},insert(x){operation='insert';payload=x;return q},update(x){operation='update';payload=x;return q},single(){singular=true;return q},then(resolve){let rows=table==='tribune_newsroom_briefs'?records:table==='tribune_live_standalone_articles'?standalone:[edition];let data=rows.filter(x=>filters.every(f=>f(x)));if(operation==='insert'){const row={id:String(++counter),...payload};records.push(row);data=[row];}if(operation==='update'){data.forEach(x=>Object.assign(x,payload));}resolve({data:singular?data[0]:data,error:null});}};return q;}};
+  const root=document.createElement('div');document.body.replaceChildren(root);
+  const ui=mountBriefEditor(root,db,{id:'editor'});
+  const wait=()=>new Promise(r=>setTimeout(r,30));await wait();await wait();
+  const button=t=>[...root.querySelectorAll('button')].find(x=>x.textContent===t);
+  const field=()=>root.querySelector('.brief-editor-form input');
+  field().value='Draft with archive';root.querySelector('textarea').value='First draft';
+  root.querySelector('select').value='article.html?id=seventy-four-dollar-man';
+  button('SAVE DRAFT').click();await wait();button('NEW BRIEF').click();
+  if(root.querySelector('select').value!=='')throw Error('Related link leaked into a new brief');
+  field().value='Second draft';root.querySelector('textarea').value='No relationship';
+  button('SAVE DRAFT').click();await wait();
+  const a=records.find(x=>x.headline==='Draft with archive'),b=records.find(x=>x.headline==='Second draft');
+  if(!a.related_href||b.related_href!==null||b.status!=='draft')throw Error('Per-brief relationships or draft status were incorrect');
+  const next=document.createElement('div');document.body.append(next);const editionUI=mountBriefEditor(next,db,{id:'editor'},{edition:true});await wait();
+  editionUI.setIds([a.id]);if(editionUI.ids()[0]!==a.id)throw Error('Saved edition selection failed');
+  editionUI.setIds([]);if(editionUI.ids().length)throw Error('Edition selections leaked');
+  const picked=await getEditionBriefs(db,[a.id,b.id]);if(picked.length!==2)throw Error('Private edition selection lookup failed');
+  return {draft:a.status,related:a.related_href,isolated:b.related_href,selection:picked.length};
+ },{fixtures,standalone,edition});
+ assert.equal(result.draft,'draft');assert.equal(result.isolated,null);
+ console.log('PASS: homepage newest-three rotation, hidden empty/draft-only section, desktop and mobile placement, retained three-headline hierarchy, label/footer cleanup, private proof, independent draft save, relationship isolation, edition selection/reset.');
+ await browser.close();
+})().catch(e=>{console.error(e);process.exit(1)});
