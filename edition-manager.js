@@ -227,7 +227,16 @@ async function previewEdition(edition){
  $('proof-meta').textContent='VOL. '+roman(edition.volume_number)+' · NO. '+String(edition.issue_number).padStart(3,'0')+' · '+new Date(edition.edition_date+'T12:00:00').toLocaleDateString('en-US',{dateStyle:'full'}).toUpperCase();
  const status=document.createElement('p');status.textContent='Assembling private proof…';root.append(status);
  const secondaryId=savedSecondary(edition.id);
- const ids=[edition.main_article_id,secondaryId,edition.bulletin_left_id,edition.bulletin_right_id].filter(Boolean);
+ const frontIds=[edition.main_article_id,secondaryId,edition.bulletin_left_id,edition.bulletin_right_id].filter(Boolean);
+ // Read the same saved department assignment used by publication, never another edition's assignment.
+ const departmentKey='tribune-production-department-draft-ids';
+ let frankId=null;
+ try{const snapshot=JSON.parse(localStorage.getItem('tribune-production-edition-layout:'+edition.id)||'null');const assignments=snapshot?.[departmentKey]||JSON.parse(localStorage.getItem(departmentKey)||'{}');frankId=assignments?.frank||null;}catch{}
+ if(frontIds.includes(frankId))frankId=null;
+ // A column already featured in a different published edition is not new.
+ let frankHistoryError=null;
+ if(frankId){try{const {data,error}=await db.from('tribune_live_published_editions').select('id').contains('content',{department_layout:{[departmentKey]:{frank:frankId}}}).neq('source_edition_id',edition.id).limit(1);if(error)throw error;if(data?.length)frankId=null;}catch(err){frankHistoryError=err.message||String(err);}}
+ const ids=[...new Set([...frontIds,frankId].filter(Boolean))];
  const [articleResult,comicLinks]=await Promise.all([
   ids.length?db.from('tribune_prod_article_drafts').select('id,headline,author,summary,story,categories,image_path').in('id',ids):Promise.resolve({data:[],error:null}),
   db.from('tribune_prod_edition_comics').select('comic_id').eq('edition_id',edition.id)
@@ -248,6 +257,8 @@ async function previewEdition(edition){
  }
  await addArticle(edition.main_article_id,'MAIN HEADLINE');
  if(secondaryId){if(articleMap.has(secondaryId))await addArticle(secondaryId,'SECONDARY HEADLINE');else{const warning=document.createElement('p');warning.textContent='Selected secondary headline could not be found. Reopen the draft and select it again before publishing.';root.append(warning);}}
+ if(frankHistoryError){const warning=document.createElement('p');warning.textContent='Could not verify whether the Frank’s Desk column is new: '+frankHistoryError;root.append(warning);}
+ if(frankId){if(articleMap.has(frankId))await addArticle(frankId,'FROM FRANK’S DESK');else{const warning=document.createElement('p');warning.textContent='The selected Frank’s Desk column could not be found. Check its department assignment before publishing.';root.append(warning);}}
  await addArticle(edition.bulletin_left_id,'BENCHWARMER BULLETIN · LEFT');
  await addArticle(edition.bulletin_right_id,'BENCHWARMER BULLETIN · RIGHT');
  if(!ids.length){const p=document.createElement('p');p.textContent='No front-page articles selected yet.';root.append(p);}
@@ -301,7 +312,7 @@ async function previewEdition(edition){
  const articleFor=id=>articleMap.get(id)||null;
  const lead=articleFor(edition.main_article_id),secondary=articleFor(secondaryId),left=articleFor(edition.bulletin_left_id),right=articleFor(edition.bulletin_right_id);
  const withPhoto=async a=>{if(!a)return null;const result={...a};if(a.image_path){const {data:file,error}=await db.storage.from('tribune-draft-images').download(a.image_path);if(file&&!error){result.preview_image_url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Could not read image'));reader.readAsDataURL(file);});}else result.image_error=error?.message||'Image unavailable';}return result;};
- const payload={volume:edition.volume_number,issue:edition.issue_number,date:edition.edition_date,main:await withPhoto(lead),secondary:await withPhoto(secondary),left:await withPhoto(left),right:await withPhoto(right),newsroom_briefs:briefRows};
+ const payload={volume:edition.volume_number,issue:edition.issue_number,date:edition.edition_date,main:await withPhoto(lead),secondary:await withPhoto(secondary),left:await withPhoto(left),right:await withPhoto(right),frank_desk:articleFor(frankId),newsroom_briefs:briefRows};
  try{sessionStorage.setItem('tribune_editor_front_proof',JSON.stringify(payload));$('real-front-proof').src='index.html?editor-proof=1&proof-version='+Date.now();}catch(e){const warning=document.createElement('p');warning.textContent='Full front-page preview unavailable: '+e.message;root.append(warning);}
  shell.scrollIntoView({behavior:'smooth',block:'start'});
 }
