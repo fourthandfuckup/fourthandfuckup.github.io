@@ -27,7 +27,7 @@
   if(!sidebar||!main)return;
   const group=section(preview?rows:latest(rows));if(!group)return;
   const media=matchMedia('(max-width:760px)');
-  function place(){if(media.matches){const bulletin=[...main.querySelectorAll('.weekly-strip')].find(x=>x.querySelector('h2')?.textContent.includes('BENCHWARMER BULLETIN'));if(bulletin)bulletin.before(group);else main.append(group);}else{const tip=sidebar.querySelector('.front-lower-tip');if(tip)tip.after(group);else sidebar.append(group);}}
+  function place(){if(media.matches){const bulletin=[...main.querySelectorAll('.weekly-strip')].find(x=>x.querySelector('h2')?.textContent.includes('BENCHWARMER BULLETIN'));if(bulletin)bulletin.before(group);else{const navigation=main.querySelector('.bottom-grid');if(navigation)navigation.before(group);else main.append(group);}}else{const tip=sidebar.querySelector('.front-lower-tip');if(tip)tip.after(group);else sidebar.append(group);}}
   place();media.addEventListener('change',()=>{if(group.isConnected)place();});
  }
  root.TribuneBriefs={AUTHOR,FIELDS,safeHref,latest,card,section,mount};
