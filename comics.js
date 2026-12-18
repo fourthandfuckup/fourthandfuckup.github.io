@@ -45,4 +45,16 @@ if(!series && archiveMode){
 
 const latestPuzzle=(window.TRIBUNE_PUBLISHED_COMIC_EDITIONS||[]).filter(e=>e.content?.crossword).sort((a,b)=>String(b.published_at).localeCompare(String(a.published_at)))[0];if(latestPuzzle&&!series&&!archiveMode){const area=document.getElementById('sunday-huddle');if(area){const title=latestPuzzle.content.crossword.title;area.querySelector('h2').textContent=title;area.querySelector('.comics-intro').textContent='Latest published crossword · '+latestPuzzle.edition_date+' · Play here or open full size.';const url='published-crossword.html?edition='+encodeURIComponent(latestPuzzle.id);area.querySelector('iframe').src=url;area.querySelector('iframe').title='Published crossword: '+title;area.querySelector('p:last-child').innerHTML='<a href="'+url+'">Open full-size crossword →</a> · <a href="crossword-archives.html">Crossword Archives →</a>';}}
 }
-render().catch(e=>{root.textContent='Could not display the comic pages: '+e.message;});
+function renderPrivateComics(){
+ let proof=null;try{if(window.parent!==window&&window.frameElement?.id==='real-front-proof')proof=window.parent.tribunePrivateEditionProof||null;}catch{}
+ if(!proof){root.textContent='Private edition proof unavailable. Open the saved edition in the authenticated Edition Manager and click Preview.';return;}
+ const selected=proof.comics||[];
+ const markup=selected.map(c=>'<section class="comic-reader comic-feature"><h2>'+esc(c.series_title||'Comic')+'</h2><p class="comic-meta">'+esc(c.title)+(c.volume?' · VOLUME '+esc(c.volume):' · PRIVATE DRAFT')+'</p>'+(c.image_url?'<figure><img src="'+esc(c.image_url)+'" alt="'+esc(c.title)+'"><figcaption>'+esc(c.title)+'</figcaption></figure>':'<p class="comic-unavailable">Comic image unavailable in this proof.</p>')+'</section>').join('');
+ root.innerHTML='<p class="comics-eyebrow">CONFIDENTIAL EDITORIAL PROOF · NOT PUBLISHED</p><h1 class="comics-title">THE OBITUARIES</h1><p class="comics-intro">Selected comics for the draft edition · '+esc(proof.date)+'</p>'+(markup||'<p class="comic-unavailable">No comics selected for this edition.</p>')+'<section class="comic-feature" id="sunday-huddle"><p class="comics-eyebrow">THE SUNDAY HUDDLE · WEEKLY CROSSWORD</p><h2 class="comics-title">'+esc(proof.crossword?.title||'No crossword selected')+'</h2><p class="comics-intro">Private edition crossword proof.</p></section>';
+ if(proof.crossword?.html){const frame=document.createElement('iframe');frame.title='Private crossword proof: '+proof.crossword.title;frame.style.cssText='display:block;width:100%;height:920px;border:2px solid #51402a;background:#f5ecd5';frame.srcdoc=proof.crossword.html;document.getElementById('sunday-huddle').append(frame);}
+ else if(proof.crossword?.error){const p=document.createElement('p');p.textContent='Crossword proof unavailable; use Play Private Preview in the Edition Manager.';document.getElementById('sunday-huddle').append(p);}
+ for(const a of document.querySelectorAll('a[href]')){const url=new URL(a.getAttribute('href'),location.href);if(url.pathname.endsWith('/index.html')&&!url.searchParams.has('section'))a.href='index.html?editor-proof=1';else if(url.pathname.endsWith('/comics.html'))a.href='comics.html?editor-proof=1';else{a.target='_blank';a.rel='noopener noreferrer';}}
+ if(location.hash==='#sunday-huddle')document.getElementById('sunday-huddle').scrollIntoView();
+}
+
+if(params.get('editor-proof')==='1')renderPrivateComics();else render().catch(e=>{root.textContent='Could not display the comic pages: '+e.message;});

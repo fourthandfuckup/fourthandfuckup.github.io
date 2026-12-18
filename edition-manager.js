@@ -221,28 +221,38 @@ $('preview-crossword').onclick=async()=>{
  }catch(e){$('puzzle-status').textContent=e.message;}
 };
 
-$('close-proof').onclick=()=>{$('edition-proof').hidden=true;};
+// Private reader proof lives only in the authenticated editor tab. No draft content in public storage.
+let readerProofUrls=[],readerProofGeneration=0;
+function resetReaderProof(){readerProofGeneration++;window.tribunePrivateEditionProof=null;for(const url of readerProofUrls)URL.revokeObjectURL(url);readerProofUrls=[];const frame=$('real-front-proof');if(frame)frame.src='about:blank';try{sessionStorage.removeItem('tribune_editor_front_proof');}catch{}}
+$('close-proof').onclick=()=>{$('edition-proof').hidden=true;resetReaderProof();};
+$('signout').addEventListener('click',resetReaderProof);
 async function previewEdition(edition){
+ // Invalidate the previous proof before building another edition.
+ resetReaderProof();const generation=readerProofGeneration;
  const root=$('proof-content'),shell=$('edition-proof');root.replaceChildren();shell.hidden=false;
  $('proof-meta').textContent='VOL. '+roman(edition.volume_number)+' · NO. '+String(edition.issue_number).padStart(3,'0')+' · '+new Date(edition.edition_date+'T12:00:00').toLocaleDateString('en-US',{dateStyle:'full'}).toUpperCase();
  const status=document.createElement('p');status.textContent='Assembling private proof…';root.append(status);
  const secondaryId=savedSecondary(edition.id);
  const frontIds=[edition.main_article_id,secondaryId,edition.bulletin_left_id,edition.bulletin_right_id].filter(Boolean);
- // Read the same saved department assignment used by publication, never another edition's assignment.
- const departmentKey='tribune-production-department-draft-ids';
- let frankId=null;
- try{const snapshot=JSON.parse(localStorage.getItem('tribune-production-edition-layout:'+edition.id)||'null');const assignments=snapshot?.[departmentKey]||JSON.parse(localStorage.getItem(departmentKey)||'{}');frankId=assignments?.frank||null;}catch{}
+ // Read the same saved department placement snapshot used by the edition publisher.
+ const departmentKey='tribune-production-department-draft-ids',supportKey='tribune-production-department-supporting';
+ let snapshot=null;try{snapshot=JSON.parse(localStorage.getItem('tribune-production-edition-layout:'+edition.id)||'null');}catch{}
+ const placement=key=>{try{return snapshot?.[key]||JSON.parse(localStorage.getItem(key)||'{}');}catch{return {};}};
+ const departmentIds=placement(departmentKey),departmentSupport=placement(supportKey);
+ const departmentArticleIds=[...new Set([...Object.values(departmentIds),...Object.values(departmentSupport).flatMap(list=>Array.isArray(list)?list.map(a=>a.id):[])].filter(Boolean))];
+ let frankId=departmentIds.frank||null;
  if(frontIds.includes(frankId))frankId=null;
  // A column already featured in a different published edition is not new.
  let frankHistoryError=null;
  if(frankId){try{const {data,error}=await db.from('tribune_live_published_editions').select('id').contains('content',{department_layout:{[departmentKey]:{frank:frankId}}}).neq('source_edition_id',edition.id).limit(1);if(error)throw error;if(data?.length)frankId=null;}catch(err){frankHistoryError=err.message||String(err);}}
- const ids=[...new Set([...frontIds,frankId].filter(Boolean))];
+ const ids=[...new Set([...frontIds,...departmentArticleIds].filter(Boolean))];
  const [articleResult,comicLinks]=await Promise.all([
   ids.length?db.from('tribune_prod_article_drafts').select('id,headline,author,summary,story,categories,image_path').in('id',ids):Promise.resolve({data:[],error:null}),
   db.from('tribune_prod_edition_comics').select('comic_id').eq('edition_id',edition.id)
  ]);
  root.replaceChildren();
  if(articleResult.error||comicLinks.error){const err=document.createElement('p');err.textContent='Could not assemble proof: '+(articleResult.error||comicLinks.error).message;root.append(err);return;}
+ if(generation!==readerProofGeneration)return;
  const articleMap=new Map((articleResult.data||[]).map(a=>[a.id,a]));
  async function addArticle(id,label){
   const a=articleMap.get(id);if(!a)return;
@@ -265,6 +275,7 @@ async function previewEdition(edition){
  const comicProof=$('private-comic-proof'),crosswordProof=$('private-crossword-proof');
  comicProof.replaceChildren();crosswordProof.replaceChildren();
  const selectedComicIds=[...(comicLinks.data||[]).map(x=>x.comic_id),...readReusedComics(edition.id)];
+ const readerComics=[];let readerCrossword=null;
  let savedOrder=[];try{savedOrder=JSON.parse(localStorage.getItem('tribune-production-comic-order')||'[]')}catch{}
  if(!Array.isArray(savedOrder))savedOrder=[];
  const leadId=localStorage.getItem('tribune-production-featured-comic')||'';
@@ -277,15 +288,18 @@ async function previewEdition(edition){
  for(const [i,id] of orderedComicIds.entries()){
   const existing=publishedComicLibrary.find(x=>x.id===id);
   if(existing){
+   readerComics.push({id:existing.id,title:existing.title,series_title:existing.series_title||seriesName(existing.series),image_url:existing.image_url,volume:existing.volume});
    const title=document.createElement('h4');title.textContent=(i===0?'LEAD · ':'')+existing.title+' · '+existing.series+' (reused)';comicProof.append(title);
    const img=document.createElement('img');img.src=existing.image_url;img.alt=existing.title;img.style.cssText='width:100%;height:auto;max-width:900px;display:block;margin:10px auto 22px';comicProof.append(img);
    continue;
   }
-  const c=comics.find(x=>x.id===id);if(!c){const missing=document.createElement('p');missing.textContent='Selected comic '+id+' was not found in the library.';comicProof.append(missing);continue;}
+  const c=comics.find(x=>x.id===id);if(!c){const missing=document.createElement('p');missing.textContent='Selected comic '+id+' was not found in the library.';comicProof.append(missing);readerComics.push({id,title:'Selected comic unavailable',series_title:'Comic',image_error:true});continue;}
   const title=document.createElement('h4');title.textContent=(i===0?'LEAD · ':'')+c.title+' · '+seriesName(c.series);comicProof.append(title);
   const {data:file,error:imageError}=await db.storage.from(comicBucket).download(c.image_path);
-  if(imageError||!file){const warning=document.createElement('p');warning.textContent='Comic image unavailable: '+(imageError?.message||c.title);comicProof.append(warning);continue;}
-  const img=document.createElement('img');img.src=URL.createObjectURL(file);img.alt=c.title;img.style.cssText='width:100%;height:auto;max-width:900px;display:block;margin:10px auto 22px';img.onload=()=>URL.revokeObjectURL(img.src);comicProof.append(img);
+  if(generation!==readerProofGeneration)return;
+  if(imageError||!file){const warning=document.createElement('p');warning.textContent='Comic image unavailable: '+(imageError?.message||c.title);comicProof.append(warning);readerComics.push({id,title:c.title,series_title:seriesName(c.series),image_error:true});continue;}
+  const url=URL.createObjectURL(file);readerProofUrls.push(url);readerComics.push({id,title:c.title,series_title:seriesName(c.series),image_url:url});
+  const img=document.createElement('img');img.src=url;img.alt=c.title;img.style.cssText='width:100%;height:auto;max-width:900px;display:block;margin:10px auto 22px';comicProof.append(img);
  }
  const crosswordHeading=document.createElement('h3');crosswordHeading.textContent='THE SUNDAY HUDDLE — CROSSWORD';crosswordProof.append(crosswordHeading);
  const selectedPuzzle=puzzles.find(p=>p.id===edition.crossword_draft_id);
@@ -294,6 +308,7 @@ async function previewEdition(edition){
   try{
    const response=await fetch('crossword-1.html.html?v=square-fix-2',{cache:'no-store'});if(!response.ok)throw Error('Crossword player unavailable');
    let html=preparePlayer(await response.text(),selectedPuzzle.puzzle,selectedPuzzle.title,'private-'+selectedPuzzle.id);
+   readerCrossword={title:selectedPuzzle.title,html};
    const frame=document.createElement('iframe');frame.title='Private crossword proof: '+selectedPuzzle.title;frame.style.cssText='width:100%;height:750px;border:2px solid #473b2c;background:#f5ecd5';frame.srcdoc=html;crosswordProof.append(frame);
   }catch(error){const warning=document.createElement('p');warning.textContent='Could not show crossword: '+error.message;crosswordProof.append(warning);}
  }else{const empty=document.createElement('p');empty.textContent='No crossword assigned to this saved draft.';crosswordProof.append(empty);}
@@ -312,8 +327,8 @@ async function previewEdition(edition){
  const articleFor=id=>articleMap.get(id)||null;
  const lead=articleFor(edition.main_article_id),secondary=articleFor(secondaryId),left=articleFor(edition.bulletin_left_id),right=articleFor(edition.bulletin_right_id);
  const withPhoto=async a=>{if(!a)return null;const result={...a};if(a.image_path){const {data:file,error}=await db.storage.from('tribune-draft-images').download(a.image_path);if(file&&!error){result.preview_image_url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Could not read image'));reader.readAsDataURL(file);});}else result.image_error=error?.message||'Image unavailable';}return result;};
- const payload={volume:edition.volume_number,issue:edition.issue_number,date:edition.edition_date,main:await withPhoto(lead),secondary:await withPhoto(secondary),left:await withPhoto(left),right:await withPhoto(right),frank_desk:articleFor(frankId),newsroom_briefs:briefRows};
- try{sessionStorage.setItem('tribune_editor_front_proof',JSON.stringify(payload));$('real-front-proof').src='index.html?editor-proof=1&proof-version='+Date.now();}catch(e){const warning=document.createElement('p');warning.textContent='Full front-page preview unavailable: '+e.message;root.append(warning);}
+ const payload={volume:edition.volume_number,issue:edition.issue_number,date:edition.edition_date,main:await withPhoto(lead),secondary:await withPhoto(secondary),left:await withPhoto(left),right:await withPhoto(right),frank_desk:articleFor(frankId),newsroom_briefs:briefRows,department_layout:{[departmentKey]:departmentIds,[supportKey]:departmentSupport},department_articles:departmentArticleIds.map(articleFor).filter(Boolean),comics:readerComics,crossword:readerCrossword|| (selectedPuzzle?{title:selectedPuzzle.title,error:true}:null)};
+ try{if(generation!==readerProofGeneration)return;if(!user||shell.hidden){resetReaderProof();return;}window.tribunePrivateEditionProof=payload;$('real-front-proof').src='index.html?editor-proof=1&proof-version='+Date.now();}catch(e){const warning=document.createElement('p');warning.textContent='Full front-page preview unavailable: '+e.message;root.append(warning);}
  shell.scrollIntoView({behavior:'smooth',block:'start'});
 }
 
