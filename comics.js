@@ -1,7 +1,6 @@
 'use strict';
 const comics=window.TRIBUNE_COMICS||[];
-// Preview-only editorial ordering. Never writes to the newspaper database.
-try{const saved=JSON.parse(localStorage.getItem('tribune-production-comic-series')||'[]');for(const item of saved){if(item&&typeof item.title==='string'&&typeof item.id==='string'&&!comics.some(c=>c.id===item.id))comics.push({id:item.id,title:item.title,description:'Preview series — not published',issues:[]});}}catch(_){}
+const comicSeriesKey=id=>id==='fourth-down-and-out'?'gnn-gridiron-national-network':id;
 
 const root=document.getElementById('comicApp');
 const params=new URLSearchParams(location.search);
@@ -11,15 +10,28 @@ const link=(id,v)=>'comics.html?series='+encodeURIComponent(id)+(v?'&volume='+v:
 const archiveLink='comics.html?view=archives';
 const home='<a class="comic-back" href="'+archiveLink+'">← Comic Archives</a>';
 const newest=s=>[...s.issues].sort((a,b)=>b.volume-a.volume)[0];
-async function loadPublished(){try{const response=await fetch('https://nlckcelwfcoszbvqyeyr.supabase.co/rest/v1/tribune_live_published_editions?select=id,edition_date,content,published_at&order=published_at.asc&limit=100',{headers:{apikey:'sb_publishable_CrRNQGAZoc6TtT3wFe3sUg_hoYuupy8'}});if(!response.ok)throw Error('Published comics unavailable');const editions=await response.json();window.TRIBUNE_PUBLISHED_COMIC_EDITIONS=editions;for(const e of editions){for(const c of e.content?.comics||[]){let target=comics.find(s=>s.id===c.series);if(!target){target={id:c.series,title:c.series.replaceAll('-',' ').replace(/\b\w/g,m=>m.toUpperCase()),description:'Published Tribune comic series.',issues:[]};comics.push(target);}if(target.issues.some(i=>i.published_id===c.id))continue;target.issues.push({volume:target.issues.length+1,title:c.title,image:c.image_url,published_id:c.id});}}}catch(err){console.warn(err);}}
-async function render(){await loadPublished();const series=comics.find(s=>s.id===params.get('series'));const volume=Number(params.get('volume')||1);
+async function loadPublished(){try{
+const url='https://nlckcelwfcoszbvqyeyr.supabase.co/rest/v1/tribune_live_published_editions?select=id,edition_date,content,published_at&order=published_at.asc,id.asc&limit=100',headers={apikey:'sb_publishable_CrRNQGAZoc6TtT3wFe3sUg_hoYuupy8'},editions=[];
+for(let offset=0;;offset+=100){const response=await fetch(url+'&offset='+offset,{headers});if(!response.ok)throw Error('Published comics unavailable');const batch=await response.json();editions.push(...batch);if(batch.length<100)break;}
+window.TRIBUNE_PUBLISHED_COMIC_EDITIONS=editions;
+for(const e of editions)for(const c of e.content?.comics||[]){
+ const key=comicSeriesKey(c.series);
+ let target=comics.find(s=>s.id===key);
+ if(!target){target={id:key,title:c.series_title||String(c.series).replaceAll('-',' ').replace(/\b\w/g,m=>m.toUpperCase()),description:'Published Tribune comic series.',issues:[]};comics.push(target);}
+ if(target.issues.some(i=>i.published_id===c.id))continue;
+ const next=Math.max(0,...target.issues.map(i=>i.volume))+1;
+ const volume=Number.isInteger(c.volume)&&c.volume>0?c.volume:next;
+ target.issues.push({volume,title:c.title,image:c.image_url,published_id:c.id});
+}
+}catch(err){console.warn(err);}}
+async function render(){await loadPublished();const series=comics.find(s=>s.id===comicSeriesKey(params.get('series')));const volume=Number(params.get('volume')||1);
 if(!series && archiveMode){
   root.innerHTML='<p class="comics-eyebrow">PERMANENT COLLECTIONS</p><h1 class="comics-title">COMIC ARCHIVES</h1><p class="comics-intro">Choose a series to browse every volume, beginning with Volume 1.</p><div class="comic-series-grid">'+comics.map(s=>'<article class="comic-series-card"><span class="kicker">COMIC SERIES · '+s.issues.length+' ISSUE'+(s.issues.length===1?'':'S')+'</span><h2>'+esc(s.title)+'</h2><p>'+esc(s.description)+'</p><a href="'+link(s.id,1)+'">START FROM VOLUME 1 →</a></article>').join('')+'</div><p><a class="comic-back" href="comics.html">← Read the latest comics</a></p>';
 }else if(!series){
   const editions=window.TRIBUNE_PUBLISHED_COMIC_EDITIONS||[];
   const current=[...editions].sort((a,b)=>String(b.published_at).localeCompare(String(a.published_at)))[0];
   const selected=current?.content?.comics?.length?current.content.comics:comics.flatMap(group=>group.issues.filter(issue=>!issue.published_id).slice(0,1).map(issue=>({id:group.id+'-original-'+issue.volume,series:group.id,title:issue.title,image_url:issue.image})));
-  const order=localStorage.getItem('tribune-production-featured-comic')||'';let savedOrder=[];try{const ids=JSON.parse(localStorage.getItem('tribune-production-comic-order')||'[]');if(Array.isArray(ids))savedOrder=ids;}catch(_){}if(savedOrder.length)selected.sort((a,b)=>{const ai=savedOrder.indexOf(a.id),bi=savedOrder.indexOf(b.id);return (ai<0?9999:ai)-(bi<0?9999:bi);});else if(order)selected.sort((a,b)=>Number(b.id===order)-Number(a.id===order));const featured=selected.map(c=>{const group=comics.find(s=>s.id===c.series);const issue=group?.issues.find(i=>i.published_id===c.id);return {comic:c,group,issue};});
+  const order=localStorage.getItem('tribune-production-featured-comic')||'';let savedOrder=[];try{const ids=JSON.parse(localStorage.getItem('tribune-production-comic-order')||'[]');if(Array.isArray(ids))savedOrder=ids;}catch(_){}if(savedOrder.length)selected.sort((a,b)=>{const ai=savedOrder.indexOf(a.id),bi=savedOrder.indexOf(b.id);return (ai<0?9999:ai)-(bi<0?9999:bi);});else if(order)selected.sort((a,b)=>Number(b.id===order)-Number(a.id===order));const featured=selected.map(c=>{const group=comics.find(s=>s.id===comicSeriesKey(c.series));const issue=group?.issues.find(i=>i.published_id===c.id);return {comic:c,group,issue};});
   const comicsMarkup=featured.length?featured.map(({comic:c,group,issue})=>'<section class="comic-reader comic-feature"><h2>'+esc(group?.title||c.series)+'</h2><p class="comic-meta">'+esc(c.title)+(issue?' · VOLUME '+issue.volume:'')+'</p><figure><img src="'+esc(c.image_url)+'" alt="'+esc(c.title)+'" loading="lazy"><figcaption>'+esc(c.title)+'</figcaption></figure>'+(issue?'<p><a href="'+link(group.id,issue.volume)+'">Browse this comic series →</a></p>':'')+'</section>').join(''):'<p class="comic-unavailable">No comics were selected for the current published edition. Previous comics are preserved in the archives.</p>';
   root.innerHTML='<p class="comics-eyebrow">WALTER DEADMAN · EDITOR</p><h1 class="comics-title">THE OBITUARIES</h1><p class="comics-intro">Comics from the current published Tribune edition'+(current?' · '+esc(current.edition_date):'')+'. Older strips remain in the permanent archives.</p>'+comicsMarkup+'<p><a class="comic-back" href="'+archiveLink+'">Browse all previous comics in the permanent archives →</a></p><section class="comic-feature" id="sunday-huddle"><p class="comics-eyebrow">THE SUNDAY HUDDLE · WEEKLY CROSSWORD</p><h2 class="comics-title">'+esc(current?.content?.crossword?.title||'Fourth & Long')+'</h2><p class="comics-intro">Current edition crossword · Play here or open the full-size puzzle.</p><iframe title="The Sunday Huddle crossword" src="'+(current?.content?.crossword?'published-crossword.html?edition='+encodeURIComponent(current.id):'crossword-1.html.html')+'" style="display:block;width:100%;height:920px;border:2px solid #51402a;background:#f5ecd5" loading="lazy"></iframe><p><a href="'+(current?.content?.crossword?'published-crossword.html?edition='+encodeURIComponent(current.id):'crossword-1.html.html')+'">Open full-size crossword →</a> · <a href="crossword-archives.html">Crossword Archives →</a></p></section>';
 }else{
