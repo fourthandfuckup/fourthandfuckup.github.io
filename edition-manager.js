@@ -226,7 +226,8 @@ async function previewEdition(edition){
  const root=$('proof-content'),shell=$('edition-proof');root.replaceChildren();shell.hidden=false;
  $('proof-meta').textContent='VOL. '+roman(edition.volume_number)+' · NO. '+String(edition.issue_number).padStart(3,'0')+' · '+new Date(edition.edition_date+'T12:00:00').toLocaleDateString('en-US',{dateStyle:'full'}).toUpperCase();
  const status=document.createElement('p');status.textContent='Assembling private proof…';root.append(status);
- const ids=[edition.main_article_id,edition.bulletin_left_id,edition.bulletin_right_id].filter(Boolean);
+ const secondaryId=savedSecondary(edition.id);
+ const ids=[edition.main_article_id,secondaryId,edition.bulletin_left_id,edition.bulletin_right_id].filter(Boolean);
  const [articleResult,comicLinks]=await Promise.all([
   ids.length?db.from('tribune_prod_article_drafts').select('id,headline,author,summary,story,categories,image_path').in('id',ids):Promise.resolve({data:[],error:null}),
   db.from('tribune_prod_edition_comics').select('comic_id').eq('edition_id',edition.id)
@@ -246,6 +247,7 @@ async function previewEdition(edition){
   const body=document.createElement('div');body.style.whiteSpace='pre-line';body.textContent=a.story||'';section.append(body);root.append(section);
  }
  await addArticle(edition.main_article_id,'MAIN HEADLINE');
+ if(secondaryId){if(articleMap.has(secondaryId))await addArticle(secondaryId,'SECONDARY HEADLINE');else{const warning=document.createElement('p');warning.textContent='Selected secondary headline could not be found. Reopen the draft and select it again before publishing.';root.append(warning);}}
  await addArticle(edition.bulletin_left_id,'BENCHWARMER BULLETIN · LEFT');
  await addArticle(edition.bulletin_right_id,'BENCHWARMER BULLETIN · RIGHT');
  if(!ids.length){const p=document.createElement('p');p.textContent='No front-page articles selected yet.';root.append(p);}
@@ -297,9 +299,9 @@ async function previewEdition(edition){
  let briefRows=[];try{briefRows=await getEditionBriefs(db,edition.newsroom_brief_ids||[]);const section=window.TribuneBriefs.section(briefRows);if(section)root.append(section);}catch(error){const warning=document.createElement('p');warning.textContent='Could not load selected briefs: '+error.message;root.append(warning);}
  const foot=document.createElement('p');foot.textContent='END OF PRIVATE PROOF · THE LIVE TRIBUNE IS UNCHANGED';foot.style.cssText='text-align:center;border-top:3px double #473b2c;padding:20px';root.append(foot);
  const articleFor=id=>articleMap.get(id)||null;
- const lead=articleFor(edition.main_article_id),left=articleFor(edition.bulletin_left_id),right=articleFor(edition.bulletin_right_id);
+ const lead=articleFor(edition.main_article_id),secondary=articleFor(secondaryId),left=articleFor(edition.bulletin_left_id),right=articleFor(edition.bulletin_right_id);
  const withPhoto=async a=>{if(!a)return null;const result={...a};if(a.image_path){const {data:file,error}=await db.storage.from('tribune-draft-images').download(a.image_path);if(file&&!error){result.preview_image_url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Could not read image'));reader.readAsDataURL(file);});}else result.image_error=error?.message||'Image unavailable';}return result;};
- const payload={volume:edition.volume_number,issue:edition.issue_number,date:edition.edition_date,main:await withPhoto(lead),left:await withPhoto(left),right:await withPhoto(right),newsroom_briefs:briefRows};
+ const payload={volume:edition.volume_number,issue:edition.issue_number,date:edition.edition_date,main:await withPhoto(lead),secondary:await withPhoto(secondary),left:await withPhoto(left),right:await withPhoto(right),newsroom_briefs:briefRows};
  try{sessionStorage.setItem('tribune_editor_front_proof',JSON.stringify(payload));$('real-front-proof').src='index.html?editor-proof=1&proof-version='+Date.now();}catch(e){const warning=document.createElement('p');warning.textContent='Full front-page preview unavailable: '+e.message;root.append(warning);}
  shell.scrollIntoView({behavior:'smooth',block:'start'});
 }
